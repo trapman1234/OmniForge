@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Downloads the openly licensed recordings OmniForge plays and writes a key map for each.
-Usage: python fetch_sounds.py OUTPUT_FOLDER      (needs git)"""
-import os, re, shutil, subprocess, sys
+Usage: python fetch_sounds.py OUTPUT_FOLDER      (needs git and internet access)"""
+import os, re, shutil, subprocess, sys, time
 
 REPOS = {  # name: (GitHub path, pinned commit, licence)
  "vsco":  ("sgossner/VSCO-2-CE", "52ceb8232052f43e60090dbdccc6eff7d0252ac2", "CC0"),
@@ -52,7 +52,26 @@ RANK = {"p":1, "mf":2, "f":3, "ff":4}
 SEMI = {"c":0,"c#":1,"db":1,"d":2,"d#":3,"eb":3,"e":4,"f":5,"f#":6,"gb":6,"g":7,"g#":8,"ab":8,"a":9,"a#":10,"bb":10,"b":11}
 
 def git(*a, cwd=None):
-    return subprocess.run(["git", "-c", "core.longpaths=true", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
+    r = subprocess.run(["git", "-c", "core.quotepath=false", *a], cwd=cwd, capture_output=True, encoding="utf-8")
+    if r.returncode: sys.exit(f"git {a[0]} failed: {r.stderr}")
+    return r.stdout
+
+def fetch_contents(repo_dir, hashes):
+    """Gets the contents of the chosen files from GitHub, retrying if the connection drops."""
+    command = ["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+               "--recurse-submodules=no", "--filter=blob:none", "--stdin", "origin"]
+    for attempt in range(1, 6):
+        r = subprocess.run(command, cwd=repo_dir, input="".join(h + "\n" for h in hashes).encode(), capture_output=True)
+        if r.returncode == 0: return
+        print(f"download attempt {attempt} failed: {r.stderr.decode(errors='replace')}", flush=True)
+        time.sleep(attempt * 10)
+    sys.exit("could not download the recordings; see the messages above")
+
+def save(repo_dir, blob, target):
+    """Writes one recording exactly as stored (no checkout, so no path or line-ending surprises)."""
+    r = subprocess.run(["git", "cat-file", "blob", blob], cwd=repo_dir, capture_output=True)
+    if r.returncode: sys.exit(f"could not read {target}: {r.stderr.decode(errors='replace')}")
+    with open(target, "wb") as f: f.write(r.stdout)
 
 def spread(items, n):
     """Picks n items evenly, always keeping the loudest."""
@@ -62,13 +81,15 @@ def spread(items, n):
 def main(out):
     cache = os.path.join(out, "_download")
     os.makedirs(cache, exist_ok=True)
-    trees, plan = {}, {}
+    trees, blobs, plan = {}, {}, {}
     for key, (path, sha, _) in REPOS.items():
         d = os.path.join(cache, key)
         if not os.path.isdir(d):
             git("clone", "-q", "--depth", "1", "--filter=blob:none", "--no-checkout", f"https://github.com/{path}.git", d)
         git("fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", sha, cwd=d)
-        trees[key] = git("ls-tree", "-r", "--name-only", sha, cwd=d).splitlines()
+        entries = [line.split("\t", 1) for line in git("ls-tree", "-r", sha, cwd=d).splitlines()]
+        blobs[key] = {name: meta.split()[2] for meta, name in entries}
+        trees[key] = list(blobs[key])
 
     for inst, (repo, folder, pattern, shift, layers) in PITCHED.items():
         found = {}  # note -> velocity -> [files]
@@ -104,15 +125,16 @@ def main(out):
     for key, (_, sha, _) in REPOS.items():
         files = sorted({r[1] for rs in plan.values() for r in rs if r[0] == key})
         print(f"downloading {len(files)} files from {REPOS[key][0]}", flush=True)
-        for i in range(0, len(files), 40):
-            git("checkout", sha, "--", *files[i:i+40], cwd=os.path.join(cache, key))
+        hashes = [blobs[key][f] for f in files]
+        for i in range(0, len(hashes), 40):
+            fetch_contents(os.path.join(cache, key), hashes[i:i+40])
 
     for inst, rows in plan.items():
         dest = os.path.join(out, inst); os.makedirs(dest, exist_ok=True)
         with open(os.path.join(dest, "map.txt"), "w") as mapfile:
             for repo, f, root, key, layer, count in rows:
                 name = f.rpartition("/")[2]
-                shutil.copyfile(os.path.join(cache, repo, f), os.path.join(dest, name))
+                save(os.path.join(cache, repo), blobs[repo][f], os.path.join(dest, name))
                 mapfile.write(f"{root} {key} {layer} {count} {name}\n")
     with open(os.path.join(out, "CREDITS.txt"), "w") as c:
         c.write("Instrument recordings used by OmniForge (unmodified):\n")
