@@ -1,0 +1,15 @@
+name: Build OmniForge
+on: [push, workflow_dispatch]
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -A x64
+      - run: cmake --build build --config Release --parallel
+      - name: Add the instrument recordings
+        run: python fetch_sounds.py build/OmniForge_artefacts/Release/VST3/OmniForge.vst3/Contents/Resources/Sounds
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OmniForge-Windows-VST3
+          path: build/OmniForge_artefacts/Release/VST3
