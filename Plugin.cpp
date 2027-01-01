@@ -250,7 +250,9 @@ struct List : public ListBoxModel {
     if (sel) g.fillAll(Colour(0xff2f6fed));
     g.setColour(Colours::white); g.setFont(15.f); g.drawText(items[row], 8, 0, w - 10, h, Justification::centredLeft);
   }
-  void listBoxItemClicked(int row, const MouseEvent&) override { if (picked) picked(row); }
+  bool refreshing = false; // true while the code, not the user, is moving the highlight
+  // Mouse clicks and arrow keys both end up here, so either one loads the sound.
+  void selectedRowsChanged(int row) override { if (!refreshing && row >= 0 && picked) picked(row); }
   void returnKeyPressed(int row) override { if (picked) picked(row); }
 };
 
@@ -323,6 +325,7 @@ private:
 
   void changeListenerCallback(ChangeBroadcaster*) override { shownCategory = proc.category; fill(); }
   void fill() {
+    const ScopedValueSetter<bool> quietCats(cats.refreshing, true), quietNames(names.refreshing, true);
     cats.items.clear(); names.items.clear(); shown.clear();
     for (auto& p : proc.presets) cats.items.addIfNotAlreadyThere(String::fromUTF8(p.category.c_str()));
     if (!cats.items.contains(shownCategory)) shownCategory = cats.items[0];
