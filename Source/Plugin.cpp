@@ -148,36 +148,13 @@ public:
   }
 
   bool missingSounds = false;
-  // Either "inst:<name>" (a bundled instrument) or the path of the user's own audio file.
+  // "inst:<name>" picks a recorded instrument; anything else means a pure synth sound.
   void setSource(const String& source) {
     std::shared_ptr<const of::Instrument> next;
     if (source.startsWith("inst:")) next = loadInstrument(File::createLegalFileName(source.substring(5)));
     missingSounds = source.startsWith("inst:") && next == nullptr;
-    if (source.startsWith("inst:")) { setSample(File()); samplePath = source; }
-    else setSample(File::createFileWithoutCheckingPath(source));
+    samplePath = source;
     const SpinLock::ScopedLockType l(lock); synth.allOff(); synth.inst.swap(next);
-  }
-
-  // Loads up to 30 seconds of an audio file as a mono sample. A missing file clears the sample.
-  bool setSample(const File& file) {
-    { const SpinLock::ScopedLockType l(lock); synth.allOff(); }
-    std::shared_ptr<of::Sample> s;
-    AudioFormatManager fm; fm.registerBasicFormats();
-    if (File::isAbsolutePath(file.getFullPathName()) && file.existsAsFile())
-      if (std::unique_ptr<AudioFormatReader> r { fm.createReaderFor(file) }) {
-        const int len = (int)jmin(r->lengthInSamples, (int64)(r->sampleRate * 30));
-        if (len > 1) {
-          AudioBuffer<float> b((int)jmax(1u, r->numChannels), len);
-          r->read(&b, 0, len, 0, true, true);
-          s = std::make_shared<of::Sample>(); s->rate = r->sampleRate; s->data.assign((size_t)len, 0.f);
-          for (int c = 0; c < b.getNumChannels(); ++c)
-            for (int i = 0; i < len; ++i) s->data[(size_t)i] += b.getSample(c, i) / (float)b.getNumChannels();
-        }
-      }
-    samplePath = file.getFullPathName();
-    std::shared_ptr<const of::Sample> old = s; // freed here, not on the audio thread
-    { const SpinLock::ScopedLockType l(lock); synth.allOff(); synth.sample.swap(old); }
-    return s != nullptr;
   }
 
   void setParam(int i, float v) { params[(size_t)i]->setValueNotifyingHost(params[(size_t)i]->convertTo0to1(v)); }
@@ -279,12 +256,11 @@ public:
     title.setFont(Font(FontOptions(20.f, Font::bold)));
     cats.picked = [this](int row) { shownCategory = cats.items[row]; fill(); };
     names.picked = [this](int row) { if (isPositiveAndBelow(row, (int)shown.size())) proc.load(proc.presets[(size_t)shown[(size_t)row]]); };
-    for (auto* b : { &import, &save, &keep, &exportBank, &wav }) addAndMakeVisible(b);
+    for (auto* b : { &import, &save, &keep, &exportBank }) addAndMakeVisible(b);
     import.onClick = [this] { importFile(); };
     save.onClick = [this] { saveFile(false); };
     exportBank.onClick = [this] { saveFile(true); };
     keep.onClick = [this] { askName(); };
-    wav.onClick = [this] { loadWav(); };
     const std::vector<std::vector<int>> rows {
       { of::p_wave1, of::p_wave2, of::p_mix, of::p_semi2, of::p_detune, of::p_unison, of::p_spread, of::p_sub, of::p_noise, of::p_fm, of::p_ratio, of::p_fmd },
       { of::p_cut, of::p_res, of::p_env, of::p_fa, of::p_fd, of::p_fs, of::p_fr, of::p_lfor, of::p_lfop, of::p_lfoc },
@@ -307,7 +283,7 @@ public:
   void resized() override {
     auto r = getLocalBounds().reduced(8);
     auto top = r.removeFromTop(34);
-    for (auto* b : { &wav, &exportBank, &keep, &save, &import }) b->setBounds(top.removeFromRight(112).reduced(3));
+    for (auto* b : { &exportBank, &keep, &save, &import }) b->setBounds(top.removeFromRight(112).reduced(3));
     title.setBounds(top);
     r.removeFromTop(8);
     cats.box.setBounds(r.removeFromLeft(160)); r.removeFromLeft(4);
@@ -320,7 +296,7 @@ public:
 private:
   OmniProcessor& proc; LookAndFeel_V4 look; List cats, names; Label title; String shownCategory;
   std::vector<int> shown; std::vector<std::vector<std::unique_ptr<Knob>>> knobs;
-  TextButton import { "Import FXP/FXB" }, save { "Save FXP" }, keep { "Keep Sound" }, exportBank { "Export Bank" }, wav { "Load WAV" };
+  TextButton import { "Import FXP/FXB" }, save { "Save FXP" }, keep { "Keep Sound" }, exportBank { "Export Bank" };
   std::unique_ptr<FileChooser> chooser; std::unique_ptr<AlertWindow> prompt;
 
   void changeListenerCallback(ChangeBroadcaster*) override { shownCategory = proc.category; fill(); }
@@ -341,7 +317,7 @@ private:
     cats.box.selectRow(cats.items.indexOf(shownCategory)); names.box.deselectAllRows();
     if (selected >= 0) names.box.selectRow(selected);
     cats.box.repaint(); names.box.repaint();
-    title.setText("OmniForge 1.2  |  " + proc.name + (proc.missingSounds ? "  (Sounds folder missing)" : ""), dontSendNotification);
+    title.setText("OmniForge 1.3  |  " + proc.name + (proc.missingSounds ? "  (Sounds folder missing)" : ""), dontSendNotification);
   }
   void tell(const String& message) {
     AlertWindow::showAsync(MessageBoxOptions().withTitle("OmniForge").withMessage(message).withButton("OK").withAssociatedComponent(this), nullptr);
@@ -380,16 +356,7 @@ private:
       safe->proc.load(p);
     }), false);
   }
-  void loadWav() {
-    open("Load a sample", "*.wav;*.aif;*.aiff;*.flac", FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this](File f) {
-      if (!proc.setSample(f)) return tell("Could not read that audio file.");
-      if ((int)proc.param(of::p_mode).convertFrom0to1(proc.param(of::p_mode).getValue()) != 3) {
-        const auto chosen = proc.samplePath;
-        for (auto& p : proc.presets) if (p.category == "Sampler") { auto s = p; s.samplePath = chosen.toStdString(); proc.load(s); break; }
-      }
-      proc.name = f.getFileNameWithoutExtension(); proc.sendChangeMessage();
-    });
-  }
+
 };
 
 AudioProcessorEditor* OmniProcessor::createEditor() { return new OmniEditor(*this); }

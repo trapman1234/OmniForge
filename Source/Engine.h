@@ -41,8 +41,6 @@ inline const ParamInfo& info(int i) {
 using Values = std::array<float, numParams>;
 inline Values defaults() { Values v; for (int i = 0; i < numParams; ++i) v[i] = info(i).def; return v; }
 
-struct Sample { std::vector<float> data; double rate = 44100; };
-
 // One recording. `data` is interleaved stereo.
 struct Zone {
   std::vector<int16_t> data; double rate = 44100;
@@ -124,7 +122,7 @@ inline float blep(float t, float dt) {
 struct Voice {
   bool active = false, held = false, sustained = false;
   int note = 60; float vel = 1, pitch = 60, target = 60; uint64_t age = 0;
-  double time = 0, samplePos = 0;
+  double time = 0, samplePos = 0; // samplePos: read position in a recording
   Env amp, filt, syn;
   SVF fl, fr, drumF, synF;
   const Zone* zone = nullptr;
@@ -156,7 +154,6 @@ class Synth {
 public:
   static constexpr int maxVoices = 48;
   Values v = defaults();
-  std::shared_ptr<const Sample> sample;
   std::shared_ptr<const Instrument> inst;
   float bend = 0, wheel = 0;
 
@@ -329,15 +326,7 @@ private:
         const float avg = 0.5f * (out + x.ks[next]);
         x.ks[x.ksPos] = g * (avg + x.ksFrac * 0.02f * (out - avg));
         x.ksPos = next; sl = srr = out * 1.6f;
-      } else if (mode == 3) {
-        if (sample && sample->data.size() > 1) {
-          const size_t p = (size_t)x.samplePos;
-          if (p + 1 < sample->data.size()) {
-            const float f = (float)(x.samplePos - p);
-            sl = srr = sample->data[p] + f * (sample->data[p + 1] - sample->data[p]);
-            x.samplePos += hz(pitch) / hz(60) * sample->rate / sr; // root key = C5 in FL (MIDI 60)
-          } else x.amp.stage = 0;
-        }
+
       } else {
         x.modPh += inc * v[p_ratio]; x.modPh -= std::floor(x.modPh);
         const float m = fmNow > 0 ? std::sin(twoPi * x.modPh) * fmNow : 0;

@@ -74,8 +74,7 @@ inline std::vector<Preset> factory() {
    {"Chiptune & Retro", "wave1=1 unison=1 cut=18000 s=1 r=0.03 rev=0 gain=0.55", {
      {"Pulse Lead","wave1=5"},{"Square Blip","d=0.12 s=0"},{"Triangle Bass","wave1=2 mono=1"},{"Coin Chirp","pe=-12 pd=0.08 d=0.35 s=0 wave1=5"},{"Duty Chords","wave1=5 wave2=1 mix=0.4 semi2=12"},{"8-Bit Noise Hit","wave1=4 d=0.15 s=0 cut=7000"},{"Retro Vibrato","wave1=5 lfop=0.3 lfor=7 dmix=0.2"}}},
    {"Digital & Wavetable Style", "wave1=6 wave2=0 mix=0.3 unison=5 detune=16 spread=0.9 cut=9000 env=1 fd=0.6 s=0.7 r=0.4 rev=0.25 dmix=0.15", {
-     {"Digital Keys","unison=2 d=2 s=0.2"},{"Hyper Stack","unison=7 detune=28 semi2=12"},{"Vowel Motion","res=0.75 cut=900 lfoc=2 lfor=2.5"},{"Neuro Bass","mono=1 unison=3 cut=700 res=0.6 lfoc=2.5 lfor=8 drive=0.8 sub=0.6"},{"Colour Bass","semi2=19 mix=0.5 drive=0.5 lfoc=1.5 lfor=3"},{"Frost Pad","a=1 r=3 semi2=12 wave2=6 rev=0.6"},{"Glitch Pluck","d=0.25 s=0 fm=3 ratio=7 fmd=0.08"},{"Big Room Drop","unison=7 detune=22 pe=-2 pd=0.15 wave2=1 drive=0.3"}}},
-   {"Sampler", "mode=3 s=1 r=0.1 cut=18000 rev=0", {{"Load Your Own WAV",""},{"Sample One-Shot","r=4"},{"Sample 808","mono=1 glide=0.08"}}}
+     {"Digital Keys","unison=2 d=2 s=0.2"},{"Hyper Stack","unison=7 detune=28 semi2=12"},{"Vowel Motion","res=0.75 cut=900 lfoc=2 lfor=2.5"},{"Neuro Bass","mono=1 unison=3 cut=700 res=0.6 lfoc=2.5 lfor=8 drive=0.8 sub=0.6"},{"Colour Bass","semi2=19 mix=0.5 drive=0.5 lfoc=1.5 lfor=3"},{"Frost Pad","a=1 r=3 semi2=12 wave2=6 rev=0.6"},{"Glitch Pluck","d=0.25 s=0 fm=3 ratio=7 fmd=0.08"},{"Big Room Drop","unison=7 detune=22 pe=-2 pd=0.15 wave2=1 drive=0.3"}}}
   };
   std::vector<Preset> out;
   for (auto& f : fam) for (auto& it : f.items) {
