@@ -341,7 +341,7 @@ private:
     cats.box.selectRow(cats.items.indexOf(shownCategory)); names.box.deselectAllRows();
     if (selected >= 0) names.box.selectRow(selected);
     cats.box.repaint(); names.box.repaint();
-    title.setText("OmniForge  |  " + proc.name + (proc.missingSounds ? "  (Sounds folder missing)" : ""), dontSendNotification);
+    title.setText("OmniForge 1.2  |  " + proc.name + (proc.missingSounds ? "  (Sounds folder missing)" : ""), dontSendNotification);
   }
   void tell(const String& message) {
     AlertWindow::showAsync(MessageBoxOptions().withTitle("OmniForge").withMessage(message).withButton("OK").withAssociatedComponent(this), nullptr);
