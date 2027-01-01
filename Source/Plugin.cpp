@@ -29,14 +29,16 @@ static std::shared_ptr<const of::Instrument> loadInstrument(const String& id) {
   const auto dir = soundsFolder().getChildFile(id);
   StringArray lines; dir.getChildFile("map.txt").readLines(lines);
   AudioFormatManager fm; fm.registerBasicFormats();
-  auto inst = std::make_shared<of::Instrument>(); inst->drums = id == "kit";
+  auto inst = std::make_shared<of::Instrument>(); inst->drums = id == "kit" || id == "tropkit" || id == "hit_impacts";
+  const bool layered = id.startsWith("hit_"); // recordings on the same key are mixed into one sound
+  std::map<int, std::vector<float>> mixes;
   const bool sustaining = StringArray({ "organ", "violins", "violas", "cellos", "basses", "violin", "trumpet", "horn",
-                                        "trombone", "tuba", "flute", "clarinet", "oboe", "bassoon" }).contains(id);
+                                        "trombone", "tuba", "flute", "clarinet", "oboe", "bassoon", "recorder", "ocarina" }).contains(id) || id.startsWith("choir_");
   float peak = 0.001f;
   for (auto& line : lines) {
     auto part = StringArray::fromTokens(line, " ", "");
     if (part.size() < 5) continue;
-    const auto name = line.fromFirstOccurrenceOf(" " + part[3] + " ", false, false).trim();
+    const auto name = part.joinIntoString(" ", 4).trim();
     std::unique_ptr<AudioFormatReader> r(fm.createReaderFor(dir.getChildFile(name)));
     if (r == nullptr) continue;
     const int len = (int)jmin(r->lengthInSamples, (int64)(r->sampleRate * (inst->drums ? 7 : 14)));
@@ -45,6 +47,18 @@ static std::shared_ptr<const of::Instrument> loadInstrument(const String& id) {
     const float top = b.getMagnitude(0, len);
     int first = 0; while (first < len - 64 && std::abs(b.getSample(0, first)) < top * 0.02f && std::abs(b.getSample(1, first)) < top * 0.02f) ++first;
     first = jmax(0, first - 32); // drop the silence before the note starts
+    if (layered) {
+      const int root = part[0].getIntValue(), key = part[1].getIntValue();
+      const double step = r->sampleRate / 44100.0 * std::pow(2.0, (key - root) / 12.0);
+      const int frames = jmin((int)((len - first - 1) / step), 44100 * 9);
+      auto& mix = mixes[key];
+      if ((int)mix.size() < frames * 2) mix.resize((size_t)frames * 2, 0.f);
+      for (int i = 0; i < frames; ++i) {
+        const double at = first + i * step; const int p = (int)at; const float f = (float)(at - p);
+        for (int c = 0; c < 2; ++c) mix[(size_t)(2 * i + c)] += b.getSample(c, p) + f * (b.getSample(c, p + 1) - b.getSample(c, p));
+      }
+      continue;
+    }
     of::Zone z; z.rate = r->sampleRate; z.frames = len - first;
     z.root = part[0].getIntValue(); z.key = part[1].getIntValue(); z.layer = part[2].getIntValue(); z.layers = jmax(1, part[3].getIntValue());
     z.data.resize((size_t)z.frames * 2);
@@ -53,8 +67,18 @@ static std::shared_ptr<const of::Instrument> loadInstrument(const String& id) {
     if (sustaining) of::Instrument::makeLoop(z);
     peak = jmax(peak, top); inst->zones.push_back(std::move(z));
   }
+  for (auto& [key, mix] : mixes) {
+    float top = 0.001f; for (float s : mix) top = jmax(top, std::abs(s));
+    of::Zone z; z.frames = (int)mix.size() / 2; z.root = z.key = key; z.data.resize(mix.size());
+    for (size_t i = 0; i < mix.size(); ++i) z.data[i] = (int16_t)(mix[i] / top * 0.9f * 32767.f);
+    peak = 0.9f; inst->zones.push_back(std::move(z));
+  }
   if (inst->zones.empty()) return nullptr;
   inst->gain = jmin(12.f, 0.9f / peak); inst->mapKeys();
+  if (!inst->drums) { // let the lowest and highest recordings reach an octave further
+    int lo = 127, hi = 0; for (auto& z : inst->zones) { lo = jmin(lo, z.lo); hi = jmax(hi, z.hi); }
+    for (auto& z : inst->zones) { if (z.lo == lo) z.lo = jmax(0, lo - 12); if (z.hi == hi) z.hi = jmin(127, hi + 12); }
+  }
   cache[id] = inst; return inst;
 }
 
@@ -226,7 +250,9 @@ struct List : public ListBoxModel {
     if (sel) g.fillAll(Colour(0xff2f6fed));
     g.setColour(Colours::white); g.setFont(15.f); g.drawText(items[row], 8, 0, w - 10, h, Justification::centredLeft);
   }
-  void listBoxItemClicked(int row, const MouseEvent&) override { if (picked) picked(row); }
+  bool refreshing = false; // true while the code, not the user, is moving the highlight
+  // Mouse clicks and arrow keys both end up here, so either one loads the sound.
+  void selectedRowsChanged(int row) override { if (!refreshing && row >= 0 && picked) picked(row); }
   void returnKeyPressed(int row) override { if (picked) picked(row); }
 };
 
@@ -299,6 +325,7 @@ private:
 
   void changeListenerCallback(ChangeBroadcaster*) override { shownCategory = proc.category; fill(); }
   void fill() {
+    const ScopedValueSetter<bool> quietCats(cats.refreshing, true), quietNames(names.refreshing, true);
     cats.items.clear(); names.items.clear(); shown.clear();
     for (auto& p : proc.presets) cats.items.addIfNotAlreadyThere(String::fromUTF8(p.category.c_str()));
     if (!cats.items.contains(shownCategory)) shownCategory = cats.items[0];
@@ -314,7 +341,7 @@ private:
     cats.box.selectRow(cats.items.indexOf(shownCategory)); names.box.deselectAllRows();
     if (selected >= 0) names.box.selectRow(selected);
     cats.box.repaint(); names.box.repaint();
-    title.setText("OmniForge  |  " + proc.name + (proc.missingSounds ? "  (Sounds folder missing)" : ""), dontSendNotification);
+    title.setText("OmniForge 1.2  |  " + proc.name + (proc.missingSounds ? "  (Sounds folder missing)" : ""), dontSendNotification);
   }
   void tell(const String& message) {
     AlertWindow::showAsync(MessageBoxOptions().withTitle("OmniForge").withMessage(message).withButton("OK").withAssociatedComponent(this), nullptr);
